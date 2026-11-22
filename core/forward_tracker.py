@@ -36,6 +36,13 @@ BOOKS = {
         "label": "backtest 3.3y: WR 51% · exp +0.141R (4 tháng gần nhất chỉ +0.044R)",
         "empty": "Alert B/C bắt đầu được ghi & tự chấm SL/TP từ bản này. Alert cũ chỉ nằm trên Telegram.",
     },
+    "REJ": {
+        "file": "arb_setups_v1.json",
+        "title": "Setup Rejection kháng cự D1 (có nến xác nhận) — ĐANG ĐO",
+        "wr": 0.65, "exp": 0.75,
+        "label": "backtest chỉ 26 lệnh: WR 65% · +0.75R — mẫu nhỏ, lãi dồn vào 2024, CHƯA tin được",
+        "empty": "Hiếm (~1 lần/tháng). Ghi sổ từ 22/11/2026 để kiểm chứng ứng viên duy nhất từ backtest setup.",
+    },
 }
 
 
@@ -170,7 +177,7 @@ def _book(key):
 
 
 def forward_report():
-    return {"books": [_book("BC"), _book("A")], "min_n": MIN_N,
+    return {"books": [_book("BC"), _book("REJ"), _book("A")], "min_n": MIN_N,
             "persistent": is_persistent(), "storage": state_dir()}
 
 

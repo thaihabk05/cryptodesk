@@ -7,12 +7,14 @@ Nguồn lập luận (đều lấy từ /api/arb/status):
   • short_score / long_score (điểm setup) + short_monitor (cổng regime Rule B/C)
   • resistances / supports / dn_res / dn_tgt (mốc cấu trúc)
   • sl_zone (Vùng SL an toàn, ATR) + liq (cụm thanh lý) + momentum
+  • core/setup_stats (số liệu backtest phase10 của từng setup)
 Hàm thuần: check_entry(status_dict, direction, entry) → dict. Không gọi mạng → test được.
 
-Là công cụ ĐỐI CHIẾU, không phải lời khuyên vào lệnh. Setup & điểm số là thước đo kỹ thuật
-chưa backtest; thứ duy nhất đã đo là alert Rule B/C (thắng ~51%, +0.14R/lệnh trên 3 năm).
+Là công cụ ĐỐI CHIẾU, không phải lời khuyên vào lệnh. Setup đã backtest (phase10): chưa cái nào
+chứng minh có lời; nới SL không cải thiện kỳ vọng → hai phương án SL được trình bày ngang hàng.
 """
 from core.risk import trade_plan
+from core.setup_stats import WIDE_SL_NOTE
 
 MIN_SL_ATR = 1.5     # SL gần hơn mức này coi là "chặt" (card: ARB hay wick quét SL chặt)
 MATCH_ATR = 0.5      # entry cách vùng gợi ý ≤ 0.5 ATR coi là khớp setup
@@ -107,7 +109,8 @@ def check_entry(d, direction, entry=None):
             now_at = abs(X / price - 1) * 100 <= 0.3
             add("ok", "Vùng vào", f"KHỚP setup {_desc(near)}."
                 + (f" Điều kiện: {trig}." if trig else "")
-                + (" Giá đang ở ngay vùng này — chỉ hợp lệ khi điều kiện trên đã xảy ra." if (trig and now_at) else ""))
+                + (" Giá đang ở ngay vùng này — chỉ hợp lệ khi điều kiện trên đã xảy ra." if (trig and now_at) else "")
+                + (f" 📊 {near['hist']['text']}" if near.get("hist") else ""))
         else:
             # "giá tốt hơn" = cao hơn với SHORT, thấp hơn với LONG
             sg = -1 if long_ else 1
@@ -137,8 +140,6 @@ def check_entry(d, direction, entry=None):
 
     # ── 4) SL — từ mốc hệ thống đã đưa ───────────────────────────────────
     cands = []
-    if matched:
-        cands.append((float(matched["stop"]), f"SL của setup '{matched['name']}'"))
     if long_:
         for lv, lb in _levels(d, ("dn_tgt", "supports")):
             if lv < X: cands.append((lv - 0.5 * atr, f"dưới {lb} {_g(lv)} − 0.5 ATR"))
@@ -170,21 +171,28 @@ def check_entry(d, direction, entry=None):
     def _slrow(p, s):
         return {"price": round(p, 6), "source": s, "dist_pct": round(abs(p / X - 1) * 100, 2),
                 "atr_mult": round(abs(p - X) / atr, 1)}
-    sl_main = _slrow(sl, src)
     sl_alts = []
-    if matched and abs(float(matched["stop"]) - sl) > 0.1 * atr:
-        r = _slrow(float(matched["stop"]), f"SL gốc của setup '{matched['name']}'"); r["kind"] = "theo setup"
-        r["note"] = ("RR cao như setup ghi, nhưng gần hơn %s ATR — dễ bị wick quét" % MIN_SL_ATR
-                     if r["atr_mult"] < MIN_SL_ATR else "mức vô hiệu hệ thống ghi cho setup này")
-        sl_alts.append(r)
-    elif tight and abs(tight[-1][0] - X) >= 1.0 * atr:
-        r = _slrow(*tight[-1]); r["kind"] = "chặt"
-        r["note"] = f"gần hơn {MIN_SL_ATR} ATR — RR cao hơn nhưng dễ bị wick quét"
-        sl_alts.append(r)
-    wide = [c for c in ok_c if "Vùng SL an toàn" in c[1] and abs(c[0] - sl) > 0.1 * atr]
-    if wide:
-        r = _slrow(*wide[0]); r["kind"] = "rộng"; r["note"] = "sống qua wick tốt hơn, đổi lại size phải nhỏ"
-        sl_alts.append(r)
+    m_stop = float(matched["stop"]) if matched else None
+    if m_stop is not None and (m_stop < X if long_ else m_stop > X):
+        # Khớp setup → SL chính là SL GỐC của setup (đúng mức đã backtest). Mốc cấu trúc nới rộng chỉ là
+        # phương án thứ hai, trình bày NGANG HÀNG: phase10 cho thấy nới SL không làm kỳ vọng tốt hơn.
+        sl = m_stop
+        sl_main = _slrow(sl, f"SL gốc của setup '{matched['name']}' — đúng mức đã backtest")
+        # Phương án 2 = ĐÚNG biến thể đã backtest (phase10 B): SL cách entry tối thiểu 1.5 ATR.
+        w = X - MIN_SL_ATR * atr if long_ else X + MIN_SL_ATR * atr
+        if (w < sl - 0.1 * atr) if long_ else (w > sl + 0.1 * atr):
+            r = _slrow(w, f"entry {'−' if long_ else '+'} {MIN_SL_ATR} ATR"); r["kind"] = "nới rộng"; r["note"] = WIDE_SL_NOTE
+            sl_alts.append(r)
+    else:
+        sl_main = _slrow(sl, src + " (đặt theo mốc cấu trúc, cách entry ≥%s ATR — chưa backtest)" % MIN_SL_ATR)
+        if tight and abs(tight[-1][0] - X) >= 1.0 * atr:
+            r = _slrow(*tight[-1]); r["kind"] = "gần hơn"
+            r["note"] = "RR cao hơn nhưng tỉ lệ bị chạm cao hơn"
+            sl_alts.append(r)
+        wide = [c for c in ok_c if "Vùng SL an toàn" in c[1] and abs(c[0] - sl) > 0.1 * atr]
+        if wide:
+            r = _slrow(*wide[0]); r["kind"] = "xa hơn"; r["note"] = "ít bị chạm hơn, đổi lại RR thấp và size phải nhỏ"
+            sl_alts.append(r)
 
     # ── 5) DƯ ĐỊA & RR tới mục tiêu hệ thống ─────────────────────────────
     tgt = None; tgt_lb = None
@@ -234,7 +242,8 @@ def check_entry(d, direction, entry=None):
                    "msg": f"Lệnh {dr} @ {_g(X)} khớp một phần — điểm trừ: {', '.join(warn)}."}
     else:
         verdict = {"state": "KHỚP", "emoji": "🟢", "key": "ok",
-                   "msg": f"Lệnh {dr} @ {_g(X)} khớp gợi ý hệ thống (hướng, vùng vào, RR)."}
+                   "msg": f"Lệnh {dr} @ {_g(X)} khớp gợi ý hệ thống (hướng, vùng vào, RR). "
+                          "Khớp gợi ý KHÔNG có nghĩa là có lời — xem dòng 📊 ở mục Vùng vào."}
 
     plan_ = trade_plan(dr, X, sl, atr=atr)
     return {
@@ -245,6 +254,7 @@ def check_entry(d, direction, entry=None):
         "lev_max": plan_.get("lev_suggested"), "breakeven": plan_.get("breakeven"),
         "ladder": plan_.get("ladder"), "runner_frac": plan_.get("runner_frac"),
         "size_pct_1risk": round(100 / sl_main["dist_pct"]) if sl_main["dist_pct"] else None,
-        "disclaimer": "Đối chiếu với gợi ý kỹ thuật của hệ thống — KHÔNG phải lời khuyên vào lệnh. Setup & điểm số "
-                      "chưa được backtest; thứ đã đo là alert Rule B/C (thắng ~51%, +0.14R/lệnh).",
+        "disclaimer": "Đối chiếu với gợi ý kỹ thuật của hệ thống — KHÔNG phải lời khuyên vào lệnh. Các setup đã được "
+                      "backtest 02/2024–11/2026: chưa setup nào chứng minh được là có lời (xem 📊). "
+                      "Thứ đang đo live: alert Rule B/C và setup Rejection có nến xác nhận.",
     }

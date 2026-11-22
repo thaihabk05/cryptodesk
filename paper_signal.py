@@ -21,6 +21,7 @@ DATA_DIR   = os.path.join(ROOT, "data")
 from core.forward_tracker import state_file
 PAPER_FILE = state_file("paper_trades_v1.json")   # Railway Volume nếu có → bền qua deploy
 ALERT_FILE = state_file("arb_alerts_v1.json")     # sổ alert Rule B/C (ghi + tự chấm SL/TP)
+SETUP_FILE = state_file("arb_setups_v1.json")     # sổ setup Rejection-có-xác-nhận (đang đo, chưa kiểm chứng)
 MAX_HOLD_H = 72                                    # timeout như backtest (simulate_trade max_bars=72)
 UNIVERSE   = os.path.join(DATA_DIR, "universe_v1.json")
 CONFIG     = os.path.join(DATA_DIR, "config.json")
@@ -91,7 +92,7 @@ def _resolve(pos):
             return ("LOSS", -1.0, pos["sl"])
         if float(r["low"]) <= pos["tp"]:
             return ("WIN", round((pos["entry"] - pos["tp"]) / risk, 2), pos["tp"])
-    if len(after) and (after.index[-1] - et) >= pd.Timedelta(hours=MAX_HOLD_H):
+    if len(after) and (after.index[-1] - et) >= pd.Timedelta(hours=pos.get("max_hold_h", MAX_HOLD_H)):
         last = float(after["close"].iloc[-1])
         return ("TIMEOUT", round((pos["entry"] - last) / risk, 2), last)
     return None
@@ -232,6 +233,7 @@ def arb_monitor():
         e200_h4 = float(h4["close"].ewm(span=200, adjust=False).mean().iloc[-1])
         above_macro = close > e200_h4
         btc = fetch_klines("BTCUSDT", "1h", 200, force_futures=True)
+        _frames.update(ts=now, arb=arb, h4=h4, btc=btc)   # cho rejection_monitor dùng lại
         arb7 = (close / float(arb["close"].iloc[-168]) - 1) * 100     # 168 nến H1 = 7 ngày
         btc7 = (float(btc["close"].iloc[-1]) / float(btc["close"].iloc[-168]) - 1) * 100
         rel7 = arb7 - btc7
@@ -313,11 +315,58 @@ def arb_monitor():
         print(f"[arb monitor err] {e}")
 
 
+_frames = {"ts": 0}
+
+def _load_setups():
+    if os.path.exists(SETUP_FILE):
+        try: return json.load(open(SETUP_FILE))
+        except Exception: pass
+    return {"open": [], "closed": []}
+
+def _save_setups(a):
+    try: json.dump(a, open(SETUP_FILE, "w"), indent=2, default=str)
+    except Exception as e: print(f"[setup save err] {e}")
+
+def rejection_monitor():
+    """Setup 'Rejection kháng cự D1 có nến xác nhận' — GHI SỔ để đo live (backtest: 26 lệnh, mẫu nhỏ).
+    KHÔNG auto, không phải tín hiệu đã kiểm chứng. 1 lệnh mở tại 1 thời điểm (như backtest)."""
+    import time as _t
+    from core.setup_tracker import rejection_signal, MAX_HOLD_H as _REJ_HOLD
+    book = _load_setups()
+    if book["open"]:
+        book = _check_open(book, label="THEO DÕI"); _save_setups(book)
+    if book["open"]:
+        return
+    if _t.time() - _frames.get("ts", 0) < 120:
+        arb, h4, btc = _frames["arb"], _frames["h4"], _frames["btc"]
+    else:
+        arb = fetch_klines("ARBUSDT", "1h", 220, force_futures=True)
+        h4 = fetch_klines("ARBUSDT", "4h", 250, force_futures=True)
+        btc = fetch_klines("BTCUSDT", "1h", 200, force_futures=True)
+    d1 = fetch_klines("ARBUSDT", "1d", 300, force_futures=True)
+    sig = rejection_signal(arb, h4, d1, btc)
+    if not sig:
+        return
+    if any(x.get("bar") == sig["bar"] for x in book["closed"][-20:]):
+        return                                   # nến này đã ghi rồi
+    book["open"].append({"symbol": "ARBUSDT", "direction": "SHORT", "rule": "REJ", "bar": sig["bar"],
+                         "entry_time": _now(), "entry": round(sig["entry"], 8), "sl": round(sig["sl"], 8),
+                         "tp": round(sig["tp"], 8), "level": sig["level"], "max_hold_h": _REJ_HOLD,
+                         "status": "OPEN"})
+    _save_setups(book)
+    _tg(f"🧪 [THEO DÕI] Rejection kháng cự D1 — nến H1 vừa chạm {sig['level']:.5g} rồi đóng đỏ bên dưới\n"
+        f"Giá {sig['entry']:.5g} | SL {sig['sl']:.5g} | mục tiêu {sig['tp']:.5g} (RR {sig['rr']})\n"
+        f"Backtest: chỉ 26 lệnh, thắng 65%, +0.75R — MẪU NHỎ, lãi dồn vào 2024.\n"
+        f"(đang ghi sổ để đo live — CHƯA phải tín hiệu đã kiểm chứng, không auto)")
+
+
 def run_once():
     p = _load(); p = _check_open(p); p, new = _scan(p); _save(p)
     try: _check_alerts()   # chấm SL/TP các alert B/C đang mở
     except Exception as e: print(f"[alert check err] {e}")
     arb_monitor()   # Rule B/C — cảnh báo + ghi sổ alert (không đụng paper state Rule A)
+    try: rejection_monitor()   # setup Rejection có xác nhận — chỉ ghi sổ đo live
+    except Exception as e: print(f"[rejection monitor err] {e}")
     print(f"[PAPER {_now()}] signal mới: {new} | {_stats(p)}")
     return new
 

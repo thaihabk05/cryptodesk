@@ -1381,6 +1381,14 @@ def api_arb_status():
         if struct_up and st_state == "TĂNG":       hkey, headline = "UP",     "📈 UPTREND MẠNH"
         elif struct_up and st_state == "GIẢM":     hkey, headline = "MIXED",  "⚠️ Uptrend lớn · ĐANG GIẢM ngắn hạn"
         elif struct_up and st_state == "ĐI NGANG": hkey, headline = "PAUSE",  "↗ Uptrend · đang chững/tích lũy"
+        # Chiều ngược của MIXED: cấu trúc lớn GIẢM nhưng ngắn hạn đang hồi/tăng → KHÔNG được ghi
+        # "ĐANG GIẢM" (22/11: giá hồi +4.9%/24h, đà MẠNH LÊN mà tiêu đề vẫn "ĐANG GIẢM").
+        elif bias == "DOWN" and st_state == "TĂNG":
+            hkey, headline = "BOUNCE", "⚠️ Downtrend lớn · ĐANG HỒI MẠNH ngắn hạn"
+        elif bias == "DOWN" and st_state == "ĐI NGANG" and (mom_state == "MẠNH LÊN" or arb24 > 3):
+            hkey, headline = "BOUNCE", "⚠️ Downtrend lớn · đang HỒI ngắn hạn"
+        elif bias == "DOWN" and st_state == "ĐI NGANG":
+            hkey, headline = "PAUSE",  "↘ Downtrend · đang chững"
         elif bias == "DOWN" or st_state == "GIẢM": hkey, headline = "DOWN",   "↘ ĐANG GIẢM"
         elif st_state == "TĂNG":                   hkey, headline = "UP",     "↗ Đang tăng"
         else:                                      hkey, headline = "NEUTRAL","↔ Trung tính"
@@ -1452,40 +1460,41 @@ def api_arb_status():
             return min(sl) if sl else None
         if direction == "LONG" and R1 and S1 and S2:
             pe = (S1 + e34_h1)/2
-            setups.append({"name":"Pullback (RR tốt)","dir":"LONG",
+            setups.append({"name":"Pullback","key":"L_pullback","dir":"LONG",
                 "zone":f"{min(S1,e34_h1):g}–{max(S1,e34_h1):g}", "entry":round(pe,5),
                 "entry_lo":round(min(S1,e34_h1),5), "entry_hi":round(max(S1,e34_h1),5), "stop":round(S2*0.99,5),
                 "target":R1, "rr":_rr(pe, S2*0.99, R1),
                 "note":"Chờ giá chỉnh về hỗ trợ/EMA34 rồi mua — mua support, không mua tường"})
             if R2:
-                setups.append({"name":"Breakout","dir":"LONG",
+                setups.append({"name":"Breakout","key":"L_breakout","dir":"LONG",
                     "zone":f"retest {R1:g} sau khi ĐÓNG H1 > {R1:g}", "entry":round(R1,5),
                     "trigger":f"chỉ hợp lệ SAU KHI nến H1 đóng trên {R1:g}", "stop":round(R1*0.985,5),
                     "target":R2, "rr":_rr(R1, R1*0.985, R2),
                     "note":"Chỉ vào khi break-hold; đóng lại dưới thì hủy"})
         elif direction == "SHORT" and R1 and S1:
-            setups.append({"name":"Rejection kháng cự","dir":"SHORT",
+            setups.append({"name":"Rejection kháng cự","key":"S_rejection","dir":"SHORT",
                 "zone":f"{R1:g} (khi bị đẩy xuống)", "entry":round(R1,5),
                 "trigger":"chờ giá chạm rồi BỊ ĐẨY XUỐNG (rejection) mới vào", "stop":round(R1*1.015,5),
                 "target":S1, "rr":_rr(R1, R1*1.015, S1),
                 "note":"Short khi rejection tại kháng cự, SL trên đỉnh"})
             if S2:
-                setups.append({"name":"Breakdown","dir":"SHORT",
+                setups.append({"name":"Breakdown","key":"S_breakdown","dir":"SHORT",
                     "zone":f"retest {S1:g} sau khi ĐÓNG H1 < {S1:g}", "entry":round(S1,5),
                     "trigger":f"chỉ hợp lệ SAU KHI nến H1 đóng dưới {S1:g}", "stop":round(S1*1.015,5),
                     "target":S2, "rr":_rr(S1, S1*1.015, S2),
                     "note":"Chỉ vào khi phá hỗ trợ dứt khoát"})
-        # Retest mức intraday VỪA PHÁ — chèn LÊN ĐẦU (điểm vào RR tốt nhất)
+        # Retest mức intraday VỪA PHÁ. KHÔNG còn chèn lên đầu / gắn "ưu tiên": backtest phase10
+        # cho thấy đây là setup short YẾU nhất (n=206, thắng 24%, −0.08R, 4/10 quý dương).
         bro = _broken(arb1, close, direction if direction in ("LONG","SHORT") else "LONG")
         if direction == "LONG" and bro and R1 and bro < close:
             sb = round(bro*0.985, 5)
-            setups.insert(0, {"name":"Retest mức vừa phá (ưu tiên)","dir":"LONG",
+            setups.append({"name":"Retest mức vừa phá","key":"L_retest","dir":"LONG",
                 "zone":f"~{bro:g} (chờ về + GIỮ)", "entry":round(bro,5),
                 "trigger":"chờ giá về đây và BẬT lên (giữ được) mới vào", "stop":sb, "target":R1, "rr":_rr(bro, sb, R1),
                 "note":"Kháng cự cũ vừa phá → hỗ trợ mới. Vào khi giá về đây và BẬT lên; thủng thì cắt"})
         elif direction == "SHORT" and bro and S1 and bro > close:
             sb = round(bro*1.015, 5)
-            setups.insert(0, {"name":"Retest mức vừa phá (ưu tiên)","dir":"SHORT",
+            setups.append({"name":"Retest mức vừa phá","key":"S_retest","dir":"SHORT",
                 "zone":f"~{bro:g} (chờ hồi lên + rejection)", "entry":round(bro,5),
                 "trigger":"chờ giá hồi lên đây rồi BỊ ĐẨY XUỐNG mới vào", "stop":sb, "target":S1, "rr":_rr(bro, sb, S1),
                 "note":"Hỗ trợ cũ vừa phá → kháng cự mới. Vào khi giá hồi lên đây rồi bị đẩy xuống"})
@@ -1499,6 +1508,10 @@ def api_arb_status():
             now_note = "🔴 Sát kháng cự — không đuổi; chờ rejection hoặc breakout xác nhận."
         else:
             now_note = "Giá ở vùng trung tính."
+        # Gắn số liệu ĐO ĐƯỢC cho từng setup (thay cho việc chỉ khoe RR lý thuyết)
+        from core.setup_stats import hist as _hist
+        for _s in setups:
+            _s["hist"] = _hist(_s.get("key"))
         entry_plan = {"direction": direction, "now_note": now_note, "setups": setups}
         # ── ĐIỂM CHẤT LƯỢNG SHORT (0-100): chấm số yếu tố bearish-confirmation ──
         # Short chỉ đáng khi cấu trúc ĐÃ turn, không phải đoán đỉnh. Điểm thấp = uptrend/
@@ -1580,7 +1593,8 @@ def api_arb_status():
         btc_tr = "xu hướng tăng" if bt34 > bt89 > bt200 else "xu hướng giảm" if bt34 < bt89 < bt200 else "đi ngang"
         btc_line = f"BTC: {btc_tr}, 24h {btc_chg24:+.1f}%"
         best = setups[0] if setups else None
-        best_txt = f"{best['name'].split(' (')[0]} {best['zone']} (RR {best['rr']})" if best else "chờ setup rõ"
+        best_txt = (f"{best['name']} {best['zone']}"
+                    + (f" — {best['hist']['short']}" if best.get("hist") else "")) if best else "chờ setup rõ"
         if direction == "LONG":
             lead = ("CHỜ vào, không đuổi" if ("sát kháng cự" in now_note or "giữa range" in now_note or "trung tính" in now_note)
                     else "Gần hỗ trợ — canh vào dip" if "Gần hỗ trợ" in now_note else "Canh LONG")
@@ -1588,7 +1602,14 @@ def api_arb_status():
             lead = "Bối cảnh SHORT — canh vùng gợi ý"
         else:
             lead = "Đi ngang — chờ break biên, tránh đánh giữa"
-        posture = f"{lead}. Ưu tiên: {best_txt}." + (f" Vô hiệu nếu mất {near_sup:g}." if near_sup else "")
+        # Mức vô hiệu phải ĐÚNG CHIỀU: short hỏng khi giá đóng TRÊN SL của setup, long hỏng khi mất hỗ trợ.
+        if direction == "SHORT" and best:
+            inval = f" Kịch bản short hỏng nếu H1 đóng trên {best['stop']:g}."
+        elif direction == "LONG" and near_sup:
+            inval = f" Kịch bản long hỏng nếu mất {near_sup:g}."
+        else:
+            inval = ""
+        posture = f"{lead}. Vùng canh: {best_txt}." + inval
         updated = datetime.now(timezone(timedelta(hours=7))).strftime("%H:%M")
         summary = {"situation": situation, "posture": posture, "btc": btc_line, "updated": updated}
         short_on = (not above_h4) and (rel7 <= 0)
@@ -1980,7 +2001,9 @@ fetch('/api/arb/status').then(r=>r.json()).then(a=>{
         var sc=s.dir==='LONG'?'var(--lg)':'var(--sh)';
         return '<div class="setup"><b style="color:'+sc+'">'+s.name+'</b> · Vào <span class="mono">'+s.zone+
           '</span> · SL <span class="mono">'+fmt(s.stop)+'</span> · TP <span class="mono">'+fmt(s.target)+
-          '</span> · RR <b>'+(s.rr!=null?s.rr:'—')+'</b><div class="setupnote">'+s.note+'</div></div>';}).join('');}
+          '</span> · RR <b>'+(s.rr!=null?s.rr:'—')+'</b><div class="setupnote">'+s.note+'</div>'+
+          (s.hist?'<div class="setupnote" style="color:var(--wt)">📊 '+s.hist.text+'</div>':'')+'</div>';}).join('')+
+          '<div class="why" style="font-size:11px">RR ở trên là lý thuyết (khoảng cách tới mục tiêu ÷ khoảng SL). Dòng 📊 là kết quả đo thật khi vào đúng như card ghi.</div>';}
       else{h+='<div class="why">Thị trường đi ngang — chờ break biên, tránh đánh giữa range.</div>';}
       return h+'</div>';})()+
     (function(){var z=a.sl_zone;if(!z)return '';
@@ -2002,7 +2025,7 @@ fetch('/api/arb/status').then(r=>r.json()).then(a=>{
             '💥 <b>Thanh lý '+L.span_min.toFixed(0)+'′ ('+L.src+'):</b> long $'+(L.long_usd/1000).toFixed(0)+'K vs short $'+(L.short_usd/1000).toFixed(0)+'K · '+
             '<span style="color:'+bc+';font-weight:700">'+L.bias_label+'</span><br>Cụm giá (nam châm): '+cl+' — đặt SL NGOÀI cụm, né wick quét.</div>';
         })()+
-        '<div class="why" style="font-size:11px">ARB wick 5-9% là thường → ĐỪNG đặt SL chặt &lt;3% (sẽ bị quét). SL rộng + size nhỏ + đòn bẩy thấp. Chốt từng phần + dời BE sau TP1 để lệnh không thành lỗ.</div></div>';})()+
+        '<div class="why" style="font-size:11px">SL chặt ~1.5% bị chạm 66–76% số lệnh trong backtest; nới SL làm tỉ lệ thắng tăng nhưng kỳ vọng KHÔNG tăng → chọn theo khẩu vị, luôn tính size theo khoảng SL. Chốt từng phần + dời BE sau TP1.</div></div>';})()+
     '<div class="why" style="margin-top:6px;border-top:1px solid var(--bd);padding-top:6px">'+(on?'🔴':'🟢')+' '+a.reason+'</div>'+
     '<div class="why" style="opacity:.7;font-style:italic">Phân tích tham khảo (giá/EMA/pivot) — không phải lời khuyên đầu tư.</div>';
 }).catch(e=>{document.getElementById('arbBox').innerHTML='⚠️ Lỗi tải ARB: '+e.message;});

@@ -98,15 +98,20 @@ class Planner:
         score += 1 if rel7 > 0 else (-1 if rel7 < 0 else 0)
         direction = "LONG" if score >= 2 else "SHORT" if score <= -2 else "RANGE"
         if direction == "RANGE": return {"dir": "RANGE", "setups": []}
-        # pivot D1 (±4) — nến dở không thể là pivot nên chỉ tính lại khi sang ngày
+        # pivot D1 (±4). Các pivot cũ chỉ đổi khi sang ngày → cache; RIÊNG ứng viên cách đây đúng 4 ngày
+        # phải xét lại MỖI GIỜ vì nến hôm nay (dở) nằm trong cửa sổ ±4 của nó (bản đầu cache cả cái này → sai
+        # ~0.25% số giờ: mức đã bị giá hôm nay xuyên qua vẫn được coi là pivot tới hết ngày).
+        W = 4; n = len(dH)
         if s._piv_day != dp:
-            W = 4; n = len(dH)
-            s.piv_hi = [float(dH[i]) for i in range(W, n - W) if dH[i] == dH[i - W:i + W + 1].max()]
-            s.piv_lo = [float(dL[i]) for i in range(W, n - W) if dL[i] == dL[i - W:i + W + 1].min()]
+            s.piv_hi = [float(dH[i]) for i in range(W, n - W - 1) if dH[i] == dH[i - W:i + W + 1].max()]
+            s.piv_lo = [float(dL[i]) for i in range(W, n - W - 1) if dL[i] == dL[i - W:i + W + 1].min()]
             s._piv_day = dp
+        i = n - W - 1
+        piv_hi = s.piv_hi + ([float(dH[i])] if i >= W and dH[i] == dH[i - W:i + W + 1].max() else [])
+        piv_lo = s.piv_lo + ([float(dL[i])] if i >= W and dL[i] == dL[i - W:i + W + 1].min() else [])
         hi30 = float(dH[-30:].max()); lo30 = float(dL[-30:].min())
-        res = sorted(cluster([x for x in s.piv_hi if x > close * 1.005] + [hi30]))[:3]
-        sup = sorted(cluster([x for x in s.piv_lo if x < close * 0.995] + [lo30]), reverse=True)[:3]
+        res = sorted(cluster([x for x in piv_hi if x > close * 1.005] + [hi30]))[:3]
+        sup = sorted(cluster([x for x in piv_lo if x < close * 0.995] + [lo30]), reverse=True)[:3]
         R1 = res[0] if res else None; R2 = res[1] if len(res) > 1 else None
         S1 = sup[0] if sup else None; S2 = sup[1] if len(sup) > 1 else None
         e34 = ema_last(c1, 34)

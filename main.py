@@ -1151,6 +1151,16 @@ def api_forward():
         return jsonify({"error": str(e)}), 500
 
 
+@app.route("/api/alerts")
+def api_alerts():
+    """Toàn bộ sổ alert (Rule B/C + setup Rejection) — chỉ đọc, để phân tích/đối chiếu."""
+    try:
+        from core.forward_tracker import BOOKS, _load
+        return jsonify({k: _load(BOOKS[k]["file"]) for k in ("BC", "REJ")})
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
 _watch_cache = {"ts": 0.0, "data": None}
 
 @app.route("/api/watch")

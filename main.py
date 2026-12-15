@@ -1802,9 +1802,12 @@ td.mono{font-family:ui-monospace,monospace}
 </div>
 <div class="sec" style="font-size:12px">📰 Tin gần đây (ARB)</div>
 <div class="arb" id="arbNews">Đang tải tin…</div>
+<div class="sec">📒 Lịch sử alert — Rule B/C &amp; Rejection (tự chấm SL/TP)</div>
+<div id="alertHist"><div class="empty">Đang tải lịch sử alert…</div></div>
+<div class="sec">📊 Rule A — funding-short (paper tự mở lệnh)</div>
 <div class="cards" id="cards"></div>
-<div class="sec">⏳ Đang mở</div><div id="open"></div>
-<div class="sec">📕 Đã đóng</div><div id="closed"></div>
+<div class="sec">⏳ Rule A — đang mở</div><div id="open"></div>
+<div class="sec">📕 Rule A — đã đóng</div><div id="closed"></div>
 <script>
 function fmt(n){if(n==null)return '—';var a=Math.abs(n);var d=a>=100?2:a>=1?3:a>=.01?5:6;return Number(n).toFixed(d);}
 function card(l,v,cls){return '<div class="card"><div class="l">'+l+'</div><div class="v '+(cls||'')+'">'+v+'</div></div>';}
@@ -1871,6 +1874,34 @@ function runCheck(){
   }).catch(function(e){out.innerHTML='<span style="color:var(--sh)">⚠️ Lỗi: '+e.message+'</span>';});
 }
 
+// ── Lịch sử alert đầy đủ (Rule B/C + Rejection) ──────────────────────────
+fetch('/api/alerts').then(r=>r.json()).then(d=>{
+  var el=document.getElementById('alertHist');
+  if(d.error){el.innerHTML='<div class="empty">⚠️ '+d.error+'</div>';return;}
+  var rows=[];
+  ['BC','REJ'].forEach(function(k){var b=d[k]||{};
+    (b.open||[]).forEach(function(x){rows.push(x);});(b.closed||[]).forEach(function(x){rows.push(x);});});
+  if(!rows.length){el.innerHTML='<div class="empty">Chưa có alert nào được ghi.</div>';return;}
+  rows.sort(function(a,b){return (new Date(b.entry_time))-(new Date(a.entry_time));});
+  function hh(x){if(!x.exit_time)return '—';var h=(new Date(x.exit_time)-new Date(x.entry_time))/3600000;return h<1?'<1h':Math.round(h)+'h';}
+  var closed=rows.filter(function(x){return typeof x.pnl_r==='number';});
+  var tot=closed.reduce(function(a,x){return a+x.pnl_r;},0), win=closed.filter(function(x){return x.pnl_r>0;}).length;
+  var head='<div class="cmp" style="margin:0 0 6px">'+rows.length+' alert · '+closed.length+' đã đóng'+
+    (closed.length?' · thắng '+win+'/'+closed.length+' · tổng '+(tot>0?'+':'')+tot.toFixed(2)+'R':'')+' · mới nhất ở trên · giờ theo máy anh</div>';
+  el.innerHTML=head+'<div style="max-height:420px;overflow:auto;border:1px solid var(--bd);border-radius:10px">'+
+    '<table style="margin:0"><thead><tr><th>Vào lúc</th><th>Luật</th><th>Bối cảnh</th><th>Giá vào</th><th>SL</th><th>Mục tiêu</th><th>RR</th><th>Kết quả</th><th>R</th><th>Giữ</th></tr></thead><tbody>'+
+    rows.map(function(x){
+      var slp=((x.sl/x.entry-1)*100), rr=(x.entry-x.tp)/(x.sl-x.entry), t=new Date(x.entry_time);
+      var ts=('0'+(t.getMonth()+1)).slice(-2)+'-'+('0'+t.getDate()).slice(-2)+' '+('0'+t.getHours()).slice(-2)+':'+('0'+t.getMinutes()).slice(-2);
+      var st=x.status==='OPEN'?'<span class="open">ĐANG MỞ</span>':'<span class="'+(x.pnl_r>0?'win':'loss')+'">'+(x.status==='WIN'?'THẮNG':x.status==='LOSS'?'THUA':'HẾT GIỜ')+'</span>';
+      var ctx=x.rule==='REJ'?('kháng cự '+fmt(x.level)):((x.tag||'').indexOf('Breakdown')===0?'Breakdown':'Downtrend')+(x.btc24!=null?' · BTC '+(x.btc24>0?'+':'')+x.btc24+'%':'');
+      return '<tr><td class="mono">'+ts+'</td><td><b>'+(x.rule==='REJ'?'Rejection':'Rule '+x.rule)+'</b></td><td>'+ctx+'</td>'+
+        '<td class="mono">'+fmt(x.entry)+'</td><td class="mono">'+fmt(x.sl)+' <span class="cmp">(+'+slp.toFixed(1)+'%)</span></td>'+
+        '<td class="mono">'+fmt(x.tp)+'</td><td class="mono">'+rr.toFixed(1)+'</td><td>'+st+'</td>'+
+        '<td class="mono '+(x.pnl_r>0?'win':x.pnl_r<0?'loss':'')+'">'+(typeof x.pnl_r==='number'?(x.pnl_r>0?'+':'')+x.pnl_r+'R':'—')+'</td><td class="mono">'+hh(x)+'</td></tr>';
+    }).join('')+'</tbody></table></div>';
+}).catch(function(e){document.getElementById('alertHist').innerHTML='<div class="empty">⚠️ Lỗi tải lịch sử alert: '+e.message+'</div>';});
+
 // ── Đang canh (watchlist universe) ───────────────────────────────────────
 fetch('/api/watch').then(r=>r.json()).then(w=>{
   var el=document.getElementById('watchBox');
@@ -1918,6 +1949,10 @@ fetch('/api/forward').then(r=>r.json()).then(f=>{
     }else{
       s+='<div class="cmp">'+o.n+'/'+f.min_n+' lệnh đóng. '+bk.empty+'</div>';
     }
+    var k=bk.streak;
+    if(k&&o.n>0){s+='<div class="cmp" style="margin-top:3px">📉 Chuỗi thua hiện tại: <b style="color:'+(k.current>=3?'var(--wt)':'var(--tx)')+'">'+k.current+'</b> lệnh · dài nhất live: '+k.max_live+
+      ' · sụt từ đỉnh hiện tại: '+k.dd_now+'R (sâu nhất live '+k.dd_live+'R)'+
+      (k.hist_streak?' — <b>mốc lịch sử 3.3 năm: chuỗi thua dài nhất '+k.hist_streak+' lệnh, sụt sâu nhất '+k.hist_dd+'R</b>. Chuỗi thua trong mốc này là bình thường.':'')+'</div>';}
     if(bk.open_count){s+='<div class="cmp" style="margin-top:3px">⏳ Đang mở '+bk.open_count+': '+bk.open.map(function(p){
       return (p.rule?('Rule '+p.rule+' '):'')+(p.symbol||'').replace('USDT','')+' @'+fmt(p.entry)+' (SL '+fmt(p.sl)+' · TP '+fmt(p.tp)+' · '+p.age_h+'h)';}).join(' · ')+'</div>';}
     return s+'</div>';

@@ -34,6 +34,8 @@ BOOKS = {
         "title": "Rule B/C — alert ARB (Telegram)",
         "wr": 0.51, "exp": 0.141,
         "label": "backtest 3.3y: WR 51% · exp +0.141R (4 tháng gần nhất chỉ +0.044R)",
+        # Mốc so sánh khi gặp chuỗi thua (phase11, 3.3 năm): chuỗi thua dài nhất & sụt giảm sâu nhất.
+        "hist_streak": 11, "hist_dd": 27.6,
         "empty": "Alert B/C bắt đầu được ghi & tự chấm SL/TP từ bản này. Alert cũ chỉ nằm trên Telegram.",
     },
     "REJ": {
@@ -115,7 +117,7 @@ def _verdict(allb, rollb, base):
     if n < MIN_N:
         return {"state": "THU THẬP", "emoji": "⏳",
                 "msg": f"Mới {n}/{MIN_N} lệnh đóng — chưa đủ mẫu để kết luận. "
-                       f"Edge mỏng (+{base['exp']:.3f}R) cần ~80-100 lệnh mới xác nhận chắc."}
+                       f"Cần ~80-100 lệnh mới xác nhận chắc được mức baseline +{base['exp']:.3f}R."}
     exp = allb["exp"]; ci_hi = allb["ci_hi"]
     wr_p_low = allb["wr_p_low"]; t_base = allb["t_vs_base"]
     roll_exp = rollb.get("exp") if rollb.get("n", 0) >= ROLL_N else None
@@ -171,7 +173,14 @@ def _book(key):
     recent = [{"time": (t.get("entry_time") or "")[5:16].replace("T", " "),
                "name": t.get("rule") or (t.get("symbol") or "").replace("USDT", ""),
                "status": t.get("status"), "pnl_r": t.get("pnl_r")} for t in closed[-6:]][::-1]
-    return {"key": key, "title": base["title"], "baseline": base["label"], "empty": base["empty"],
+    # Chuỗi thua (theo thứ tự ĐÓNG lệnh) + sụt giảm từ đỉnh, tính bằng R
+    cur = mx = 0; eq = peak = dd = 0.0
+    for r in rs:
+        cur = cur + 1 if r < 0 else 0; mx = max(mx, cur)
+        eq += r; peak = max(peak, eq); dd = max(dd, peak - eq)
+    streak = {"current": cur, "max_live": mx, "dd_live": round(dd, 1), "dd_now": round(peak - eq, 1),
+              "hist_streak": base.get("hist_streak"), "hist_dd": base.get("hist_dd")}
+    return {"key": key, "title": base["title"], "baseline": base["label"], "empty": base["empty"], "streak": streak,
             "overall": allb, "rolling20": rollb, "verdict": _verdict(allb, rollb, base),
             "per_group": per_group, "open": open_info, "open_count": len(open_pos), "recent": recent}
 
